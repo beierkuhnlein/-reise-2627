@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Indien">
+<meta name="theme-color" content="#FBF7F1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#16130F" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<title>Indien 2026/27</title>
+</head>
+<body>
+<div id="lock" class="lock" hidden>
+  <div class="lock-in">
+    <img src="icon-180.png" alt="" class="lock-icon">
+    <h1>Indien 2026/27</h1>
+    <p class="muted">Reiseunterlagen – verschlüsselt auf diesem Gerät</p>
+    <form id="lockform" autocomplete="off">
+      <input id="pass" type="password" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Zugangscode" aria-label="Zugangscode">
+      <label class="chk"><input type="checkbox" id="remember" checked> Auf diesem Gerät merken</label>
+      <button type="submit" class="btn primary wide" id="unlockbtn">Öffnen</button>
+      <p id="lockmsg" class="lockmsg" role="alert"></p>
+    </form>
+  </div>
+</div>
+<div id="app" hidden>
+  <header class="top">
+    <div class="top-row">
+      <div>
+        <div class="top-title" id="toptitle">Indien 2026/27</div>
+        <div class="top-sub" id="topsub"></div>
+      </div>
+      <button class="status" id="status" aria-label="Offline-Status"></button>
+    </div>
+  </header>
+  <main id="main"></main>
+  <nav class="tabs" id="tabs">
+    <button data-v="jetzt" class="on"><span class="ti">◉</span>Jetzt</button>
+    <button data-v="tage"><span class="ti">▦</span>Tage</button>
+    <button data-v="docs"><span class="ti">▤</span>Unterlagen</button>
+    <button data-v="info"><span class="ti">☰</span>Infos</button>
+  </nav>
+</div>
+<div id="overlay" class="overlay" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<noscript>Diese App braucht JavaScript.</noscript>
+<script src="cfg.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
