@@ -52,10 +52,34 @@ async function forgetKey() {
 async function keyOk(k) {
   try { KEY = k; await decrypt(b64d(CFG.check).buffer); return true; } catch (e) { KEY = null; return false; }
 }
-async function loadData() {
-  const r = await fetch(CFG.data);
+async function fetchData() {
+  const r = await fetch(CFG.data, { cache: 'no-store' });
   if (!r.ok) throw new Error('Daten nicht erreichbar');
-  D = JSON.parse(new TextDecoder().decode(await decrypt(await r.arrayBuffer())));
+  return JSON.parse(new TextDecoder().decode(await decrypt(await r.arrayBuffer())));
+}
+async function loadData() { D = await fetchData(); }
+/* Neue Daten holen (bei jedem Öffnen und alle 5 Minuten, wenn online) */
+let refreshing = false;
+async function refreshData(manual) {
+  if (refreshing || !KEY || !D) return; refreshing = true;
+  try {
+    const nd = await fetchData();
+    if (nd.updated !== D.updated) { D = nd; if ($('#overlay').hidden) render(); toast('Reisedaten aktualisiert'); cacheDocs(); }
+    else if (manual) toast('Alles aktuell');
+  } catch (e) { if (manual) toast('Keine Verbindung – gespeicherter Stand'); }
+  finally { refreshing = false; }
+}
+/* Alle Unterlagen, die in den Daten stehen, auf dem Gerät speichern (auch neu hinzugekommene) */
+function docFiles() { return [...new Set(D.docs.flatMap(d => d.pages.concat([d.orig])))]; }
+async function cacheDocs() {
+  try {
+    const c = await caches.open(CFG.cache);
+    for (const u of docFiles()) {
+      if (await c.match(u)) continue;
+      const r = await fetch(u); if (r.ok) await c.put(u, r);
+    }
+  } catch (e) { }
+  cacheStatus(VIEW === 'info');
 }
 
 /* ---------- Zeit ---------- */
@@ -198,19 +222,23 @@ function vInfo() {
       <details class="more"><summary>Hinweis</summary><p class="p">${esc(n.hinweis)}</p>${n.link2 ? `<a class="btn" href="${esc(n.link2)}" target="_blank" rel="noopener">↗ Zweiter Link</a>` : ''}</details></div>`).join('')}</div>
     <h2>Offene Punkte (${D.todos.length})</h2><div class="card">${D.todos.map(t => `<div class="li" style="display:block"><div class="t">${esc(t.title)}</div>
       <div class="s">${t.due ? 'fällig ' + ddmm(t.due + 'T') : ''}${t.owner ? ' · ' + esc(t.owner) : ''}</div>${t.note ? `<details class="more"><summary>Notiz</summary><p class="p">${esc(t.note)}</p></details>` : ''}</div>`).join('')}</div>
-    <h2>App</h2><div class="card"><p class="p">Datenstand ${esc(D.stand)} · Version ${esc(CFG.ver)}</p><p class="p muted small" id="cachestat"></p>
-      <p class="p muted small">Zeiten sind Ortszeit (Indien), wenn nicht „MEZ“ dabeisteht. Änderungen auf der privaten Seite erscheinen hier erst mit der nächsten App-Version.</p>
-      <div class="acts"><button class="btn" id="forget">Zugangscode auf diesem Gerät vergessen</button></div></div>`;
+    <h2>App</h2><div class="card"><p class="p">Daten vom ${esc(updatedLabel())} · App-Version ${esc(CFG.ver)}</p><p class="p muted small" id="cachestat"></p>
+      <p class="p muted small">Zeiten sind Ortszeit (Indien), wenn nicht „MEZ“ dabeisteht. Neue Reisedaten lädt die App bei jedem Öffnen mit Internet und alle 5 Minuten von selbst.</p>
+      <div class="acts"><button class="btn" id="refresh">↻ Jetzt aktualisieren</button><button class="btn" id="forget">Zugangscode auf diesem Gerät vergessen</button></div></div>`;
 }
 
 /* ---------- Rendern ---------- */
 function render() {
   const i = dayIdx();
-  $('#topsub').textContent = i < 0 ? 'Vor der Reise · Stand ' + D.stand : i >= D.days.length ? 'Reise beendet' : D.days[i].label + ' · ' + placeTitle(D.days[i]);
+  $('#topsub').textContent = i < 0 ? 'Vor der Reise · Daten vom ' + updatedLabel() : i >= D.days.length ? 'Reise beendet' : D.days[i].label + ' · ' + placeTitle(D.days[i]);
   const v = { jetzt: vJetzt, tage: vTage, docs: vDocs, info: vInfo }[VIEW];
   $('#main').innerHTML = v();
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === VIEW));
   if (VIEW === 'info') cacheStatus(true);
+}
+function updatedLabel() {
+  if (!D.updated) return D.stand;
+  return new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }).format(Date.parse(D.updated)).replace(',', '');
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => el.hidden = true, 1800); }
 
@@ -269,18 +297,19 @@ async function cacheStatus(detail) {
   const el = $('#status');
   try {
     if (!('caches' in window)) throw 0;
-    const c = await caches.open(CFG.cache), n = (await c.keys()).length;
-    const ok = n >= CFG.n;
-    el.textContent = ok ? '✓ Offline bereit' : `Lädt ${n}/${CFG.n}`;
+    const c = await caches.open(CFG.cache), want = CFG.core.concat(D ? docFiles() : []);
+    let n = 0; for (const u of want) if (await c.match(u)) n++;
+    const N = want.length, ok = n >= N;
+    el.textContent = ok ? '✓ Offline bereit' : `Lädt ${n}/${N}`;
     el.classList.toggle('ok', ok);
-    const cs = $('#cachestat'); if (detail && cs) cs.textContent = ok ? `Alle ${CFG.n} Dateien sind auf dem Gerät gespeichert.` : `${n} von ${CFG.n} Dateien gespeichert – App mit Internet geöffnet lassen.`;
+    const cs = $('#cachestat'); if (detail && cs) cs.textContent = ok ? `Alle ${N} Dateien sind auf dem Gerät gespeichert.` : `${n} von ${N} Dateien gespeichert – App mit Internet geöffnet lassen.`;
     if (!ok) setTimeout(() => cacheStatus(false), 3000);
   } catch (e) { el.textContent = 'Nur online'; }
 }
 
 /* ---------- Ereignisse ---------- */
 document.addEventListener('click', async ev => {
-  const t = ev.target.closest('[data-v],[data-day],[data-back],[data-doc],[data-close],[data-copy],[data-driver],[data-go],[data-docf],[data-station],#whereami,#forget');
+  const t = ev.target.closest('[data-v],[data-day],[data-back],[data-doc],[data-close],[data-copy],[data-driver],[data-go],[data-docf],[data-station],#whereami,#forget,#refresh');
   if (!t) return;
   if (t.dataset.v) { VIEW = t.dataset.v; SELDAY = null; render(); scrollTo(0, 0); }
   else if (t.dataset.day !== undefined) { VIEW = 'tage'; SELDAY = +t.dataset.day; render(); scrollTo(0, 0); }
@@ -293,6 +322,7 @@ document.addEventListener('click', async ev => {
   else if (t.dataset.station) { ev.preventDefault(); const k = D.days.findIndex(d => d.station === t.dataset.station); if (k >= 0) { VIEW = 'tage'; SELDAY = k; render(); scrollTo(0, 0); } }
   else if (t.dataset.copy) { try { await navigator.clipboard.writeText(t.dataset.copy); toast('Kopiert: ' + t.dataset.copy); } catch (e) { toast(t.dataset.copy); } }
   else if (t.id === 'whereami') whereAmI();
+  else if (t.id === 'refresh') refreshData(true);
   else if (t.id === 'forget') { if (confirmForget()) { await forgetKey(); location.reload(); } }
 });
 function confirmForget() { const b = $('#forget'); if (b.dataset.armed) return true; b.dataset.armed = '1'; b.textContent = 'Wirklich vergessen? Nochmal tippen'; return false; }
@@ -312,8 +342,10 @@ $('#lockform').addEventListener('submit', async e => {
 async function start() {
   await loadData();
   $('#lock').hidden = true; $('#app').hidden = false;
-  render(); cacheStatus(false);
+  render(); cacheStatus(false); cacheDocs();
   setInterval(() => { if (VIEW === 'jetzt' && $('#overlay').hidden) render(); }, 60000);
+  setInterval(() => { if (document.visibilityState === 'visible') refreshData(false); }, 5 * 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshData(false); });
 }
 
 (async function boot() {

@@ -1,1 +1,1 @@
-window.CFG={"salt": "U128633MygOimorLZm4ZcQ==", "iter": 600000, "data": "d-c3bd14bf89d1.enc", "ver": "183a6c83b3", "cache": "indien-183a6c83b3", "n": 96, "stand": "25.12.2026", "check": "Z3vvUMeTa4u4Um1Ig0af2FLBJUAYM70RI5iRPEomrlnE+FwtCA=="};
+window.CFG={"salt": "U128633MygOimorLZm4ZcQ==", "iter": 600000, "data": "data.enc", "ver": "5d1e74adeb", "cache": "indien-5d1e74adeb", "core": ["./", "index.html", "app.js", "style.css", "cfg.js", "manifest.webmanifest", "icon-180.png", "icon-512.png", "data.enc"], "check": "Z3vvUMeTa4u4Um1Ig0af2FLBJUAYM70RI5iRPEomrlnE+FwtCA=="};
