@@ -96,4 +96,6 @@ with sync_playwright() as p:
     pg.goto('file://' + os.path.join(BASE, 'tagesblaetter.html')); pg.wait_for_timeout(300)
     pg.pdf(path=OUT, format='A4', print_background=True, prefer_css_page_size=True)
     b.close()
-print(OUT, '| Stand', STAND)
+from pypdf import PdfReader
+n = len(PdfReader(OUT).pages)
+print(OUT, '| Stand', STAND, '| Seiten', n, '' if n == len(D['days']) else '| WARNUNG: Seitenzahl passt nicht – ein Tag läuft über, Texte kürzen')
