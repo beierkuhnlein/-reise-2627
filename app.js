@@ -180,7 +180,7 @@ function vJetzt() {
   else if (i === 10) parts.push(`<h2>Heute Nacht</h2><div class="card"><h3>Kein Hotel – Nachtflug</h3><p class="p">LH 763 um 01:55 ab Delhi T3, Landung München 06:00.</p></div>`);
   const sid = i < 0 ? 'delhi' : (D.days[i] || {}).station;
   if (sid && D.stations[sid]) parts.push(stationBlock(sid, false));
-  parts.push(`<div class="acts" style="margin-top:14px"><button class="btn" id="whereami">🧭 Wo bin ich?</button><span class="small muted" id="whereres"></span></div>`);
+  parts.push(`<div class="acts" style="margin-top:14px"><button class="btn" id="whereami">🧭 Wo bin ich? · Tipps in der Nähe</button><span class="small muted" id="whereres"></span></div><div id="wherenear"></div>`);
   const open = D.todos.length;
   if (open) parts.push(`<h2>Noch offen</h2><div class="card"><button class="li" data-go="info"><span><span class="t">${open} offene Punkte</span><br><span class="s">${esc(D.todos.slice(0, 2).map(t => t.title).join(' · '))}</span></span><span class="chev">›</span></button></div>`);
   return parts.join('');
@@ -286,10 +286,13 @@ function whereAmI() {
       const dk = Math.hypot((la - c[0]) * 111, (lo - c[1]) * 111 * Math.cos(la * Math.PI / 180));
       if (!best || dk < best[1]) best = [k, dk];
     }
+    const near = (D.pois || []).map(p => [p, Math.hypot((la - p.ll[0]) * 111, (lo - p.ll[1]) * 111 * Math.cos(la * Math.PI / 180))]).filter(x => x[1] <= 40).sort((a, b) => a[1] - b[1]).slice(0, 8);
+    const nb = $('#wherenear'), dist = d => d < 1 ? Math.max(100, Math.round(d * 10) * 100) + ' m' : d.toFixed(1).replace('.', ',') + ' km';
+    if (nb) nb.innerHTML = near.length ? `<h2>Tipps in der Nähe</h2><div class="card">${near.map(([p, d]) => `<div style="margin:4px 0 14px"><div><b>${esc(p.dish)}</b> · ${esc(p.name)} <span class="muted">· ${dist(d)}</span></div><div class="small muted">${esc(p.hours || '')}${p.note ? ' · ' + esc(p.note) : ''}</div><div class="acts"><a class="btn" href="https://maps.apple.com/?q=${encodeURIComponent(p.name)}&ll=${p.ll.join(',')}">📍 Karte</a></div></div>`).join('')}</div>` : '<p class="small muted">Keine gespeicherten Tipps im Umkreis von 40 km.</p>';
     if (!best || best[1] > 80) { out.textContent = 'Nicht in der Nähe einer Station'; return; }
     const s = D.stations[best[0]];
     out.innerHTML = `Nähe ${esc(s.name)} (${Math.round(best[1])} km) · <a href="#" data-station="${best[0]}">Infos</a>`;
-  }, () => out.textContent = 'Standort nicht freigegeben', { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 });
+  }, () => out.textContent = 'Standort nicht freigegeben', { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 });
 }
 
 /* ---------- Offline-Status ---------- */
