@@ -62,6 +62,7 @@ async function loadData() { D = await fetchData(); }
 let refreshing = false;
 async function refreshData(manual) {
   if (refreshing || !KEY || !D) return; refreshing = true;
+  fetchWx(manual);
   try {
     const nd = await fetchData();
     if (nd.updated !== D.updated) { D = nd; if ($('#overlay').hidden) render(); toast('Reisedaten aktualisiert'); cacheDocs(); }
@@ -69,6 +70,90 @@ async function refreshData(manual) {
   } catch (e) { if (manual) toast('Keine Verbindung – gespeicherter Stand'); }
   finally { refreshing = false; }
 }
+/* ---------- Wetter: Vorhersage von Open-Meteo, der letzte Stand bleibt auf dem Gerät (offline) ---------- */
+const WXLOC = { muc: [48.14, 11.58, 'München'], gur: [28.46, 77.03, 'Gurgaon'], jdh: [26.29, 73.02, 'Jodhpur'], jai: [26.91, 75.79, 'Jaipur'], ran: [26.02, 76.50, 'Ranthambore'], agr: [27.18, 78.01, 'Agra'], del: [28.67, 77.23, 'Delhi'] };
+const ST2WX = { pre: 'muc', home: 'muc', delhi: 'gur', jodhpur: 'jdh', jaipur: 'jai', ranth: 'ran', agra: 'agr', delhi2: 'del' };
+const WMO = { 0: ['☀️', 'klar'], 1: ['🌤️', 'überwiegend klar'], 2: ['⛅', 'teils bewölkt'], 3: ['☁️', 'bedeckt'], 45: ['🌫️', 'Nebel'], 48: ['🌫️', 'Nebel mit Reif'],
+  51: ['🌦️', 'leichter Niesel'], 53: ['🌦️', 'Niesel'], 55: ['🌧️', 'starker Niesel'], 56: ['🌧️', 'gefrierender Niesel'], 57: ['🌧️', 'gefrierender Niesel'],
+  61: ['🌧️', 'leichter Regen'], 63: ['🌧️', 'Regen'], 65: ['🌧️', 'starker Regen'], 66: ['🌧️', 'gefrierender Regen'], 67: ['🌧️', 'gefrierender Regen'],
+  71: ['🌨️', 'leichter Schnee'], 73: ['🌨️', 'Schnee'], 75: ['❄️', 'starker Schnee'], 77: ['🌨️', 'Schneegriesel'], 80: ['🌦️', 'Regenschauer'], 81: ['🌦️', 'Regenschauer'],
+  82: ['⛈️', 'heftige Schauer'], 85: ['🌨️', 'Schneeschauer'], 86: ['🌨️', 'Schneeschauer'], 95: ['⛈️', 'Gewitter'], 96: ['⛈️', 'Gewitter mit Hagel'], 99: ['⛈️', 'Gewitter mit Hagel'] };
+const wmo = c => WMO[c] || ['🌡️', ''];
+let WX = null, wxBusy = false;
+try { WX = JSON.parse(localStorage.getItem('indien-wx') || 'null'); } catch (e) { }
+async function fetchWx(force) {
+  if (wxBusy || !navigator.onLine) return;
+  if (!force && WX && Date.now() - WX.at < 30 * 60000) return;      // höchstens alle 30 Minuten (Open-Meteo rechnet stündlich neu)
+  wxBusy = true;
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const keys = Object.keys(WXLOC), ll = ks => `latitude=${ks.map(k => WXLOC[k][0]).join(',')}&longitude=${ks.map(k => WXLOC[k][1]).join(',')}`;
+    const fr = await fetch(`https://api.open-meteo.com/v1/forecast?${ll(keys)}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,uv_index_max,sunrise,sunset&hourly=temperature_2m,weather_code,precipitation_probability&timezone=auto&forecast_days=16`, { signal: ctl.signal, cache: 'no-store' });
+    if (!fr.ok) throw new Error('Wetter ' + fr.status);
+    let arr = await fr.json(); if (!Array.isArray(arr)) arr = [arr];
+    const loc = {}; keys.forEach((k, j) => { const x = arr[j]; if (x && x.daily && x.daily.time) loc[k] = { daily: x.daily, hourly: x.hourly }; });
+    const aqi = {}, ik = keys.filter(k => k !== 'muc');
+    try {
+      const ar = await fetch(`https://air-quality-api.open-meteo.com/v1/air-quality?${ll(ik)}&hourly=us_aqi&timezone=auto&forecast_days=7`, { signal: ctl.signal, cache: 'no-store' });
+      if (ar.ok) { let a = await ar.json(); if (!Array.isArray(a)) a = [a]; ik.forEach((k, j) => { if (a[j] && a[j].hourly) aqi[k] = a[j].hourly; }); }
+    } catch (e) { }
+    if (Object.keys(loc).length) {
+      WX = { at: Date.now(), loc, aqi: Object.keys(aqi).length ? aqi : (WX && WX.aqi) || {} };
+      try { localStorage.setItem('indien-wx', JSON.stringify(WX)); } catch (e) { }
+      if (D && $('#overlay').hidden) render();
+    }
+  } catch (e) { } finally { clearTimeout(t); wxBusy = false; }
+}
+function wxDay(st, date) {
+  const k = ST2WX[st], x = WX && WX.loc && WX.loc[k]; if (!x) return null;
+  const j = x.daily.time.indexOf(date); if (j < 0) return null;
+  const g = n => x.daily[n] ? x.daily[n][j] : null;
+  if (g('temperature_2m_max') == null) return null;
+  return { k, code: g('weather_code'), max: Math.round(g('temperature_2m_max')), min: Math.round(g('temperature_2m_min')), pp: g('precipitation_probability_max'),
+    wind: g('wind_speed_10m_max'), uv: g('uv_index_max'), sr: String(g('sunrise') || '').slice(11, 16), ss: String(g('sunset') || '').slice(11, 16) };
+}
+function wxHours(k, date) {
+  const x = WX && WX.loc && WX.loc[k]; if (!x || !x.hourly || !x.hourly.time) return [];
+  return [6, 9, 12, 15, 18, 21].map(h => {
+    const j = x.hourly.time.indexOf(date + 'T' + String(h).padStart(2, '0') + ':00');
+    return j < 0 || x.hourly.temperature_2m[j] == null ? null : { h, t: Math.round(x.hourly.temperature_2m[j]), c: x.hourly.weather_code[j] };
+  }).filter(Boolean).map(x => { const dj = x.c <= 1 && x.h !== 12 && WX.loc[k].daily.time.indexOf(date), sr = dj >= 0 ? +String(WX.loc[k].daily.sunrise[dj]).slice(11, 13) : 7, ss = dj >= 0 ? +String(WX.loc[k].daily.sunset[dj]).slice(11, 13) : 18; return { ...x, night: x.c <= 1 && (x.h < sr || x.h > ss) }; });
+}
+function aqiMax(k, date) {
+  const a = WX && WX.aqi && WX.aqi[k]; if (!a || !a.us_aqi) return null;
+  let m = null;
+  a.time.forEach((t, j) => { const h = +t.slice(11, 13); if (t.startsWith(date) && h >= 7 && h <= 22 && a.us_aqi[j] != null) m = Math.max(m ?? 0, a.us_aqi[j]); });
+  return m == null ? null : Math.round(m);
+}
+const AQI = v => v <= 50 ? 'gut' : v <= 100 ? 'mäßig' : v <= 150 ? 'ungesund für Empfindliche' : v <= 200 ? 'ungesund' : v <= 300 ? 'sehr ungesund' : 'gefährlich';
+function wxStand() {
+  if (!WX) return '';
+  const s = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(WX.at).replace(',', '');
+  return `Wetterbericht vom ${s}${Date.now() - WX.at > 3 * 3600000 ? ' (letzter gespeicherter Stand)' : ''} · Open-Meteo`;
+}
+function tempShort(d) {          // Kopfzeile und Liste: Vorhersage, sonst Januar-Mittel (Ø)
+  const w = wxDay(d.station, d.date);
+  return w ? `${wmo(w.code)[0]} ${w.max}° / ${w.min}°` : `${d.temp.tag}° / ${d.temp.nacht}° <span class="wxm">Ø</span>`;
+}
+function wxRow(st, date, label) {
+  const w = wxDay(st, date), k = ST2WX[st];
+  if (!w) return `<div class="wxr"><b>${esc(label)}</b><div class="s muted">Noch keine Vorhersage für diesen Tag${WX ? ' – sie reicht etwa 16 Tage voraus' : ' – einmal mit Internet öffnen'}.</div></div>`;
+  const [ic, tx] = wmo(w.code), hrs = wxHours(k, date), aq = aqiMax(k, date);
+  return `<div class="wxr"><div class="wxh"><span class="wxi">${ic}</span><span><b>${esc(label)}</b> · ${esc(tx)}<br><span class="wxt">${w.max}° / ${w.min}°</span></span></div>
+    <div class="s">Regen ${w.pp ?? '–'} % · Wind bis ${Math.round(w.wind ?? 0)} km/h · UV ${w.uv != null ? Math.round(w.uv) : '–'}${w.sr ? ` · Sonne ${w.sr}–${w.ss}` : ''}</div>
+    ${hrs.length ? `<div class="wxhrs">${hrs.map(x => `<span><small>${x.h} Uhr</small>${x.night ? '🌙' : wmo(x.c)[0]}<b>${x.t}°</b></span>`).join('')}</div>` : ''}
+    ${aq != null ? `<div class="s">Luft: US-AQI bis ${aq} (${AQI(aq)})${aq > 150 ? ' – FFP2-Maske sinnvoll' : ''}</div>` : ''}</div>`;
+}
+function wxCard(d, title) {
+  if (!d) return '';
+  const rows = [], name = st => (WXLOC[ST2WX[st]] || [])[2] || d.temp.ort;
+  if (d.from && d.from !== d.station && ST2WX[d.from] && ST2WX[d.from] !== ST2WX[d.station]) rows.push(wxRow(d.from, d.date, name(d.from)));
+  rows.push(wxRow(d.station, d.date, name(d.station)));
+  return `<h2>${esc(title || 'Wetter')}</h2><div class="card">${rows.join('')}<p class="small muted" style="margin:8px 0 0">${WX ? esc(wxStand()) : 'Noch kein Wetterbericht gespeichert – einmal mit Internet öffnen.'}</p></div>`;
+}
+document.head.insertAdjacentHTML('beforeend', '<style>.wxr{padding:8px 0;border-top:1px solid var(--line)}.wxr:first-child{border-top:0;padding-top:0}.wxh{display:flex;gap:10px;align-items:center}.wxi{font-size:30px;line-height:1}.wxt{font-size:18px;font-weight:700}.wxhrs{display:flex;gap:6px;overflow-x:auto;margin:8px 0 4px}.wxhrs span{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;min-width:48px;padding:4px 2px;border-radius:10px;background:var(--chip);font-size:13px}.wxhrs small{font-size:11px;opacity:.75}.wxm{font-size:.75em;opacity:.7}</style>');
+window.addEventListener('online', () => fetchWx(false));
+
 /* Alle Unterlagen, die in den Daten stehen, auf dem Gerät speichern (auch neu hinzugekommene) */
 function docFiles() { return [...new Set(D.docs.flatMap(d => d.pages.concat([d.orig])))]; }
 async function cacheDocs() {
@@ -169,12 +254,14 @@ function vJetzt() {
   } else {
     const d = D.days[i], st = D.stations[d.station];
     hero = `<div class="card hero"><div class="row"><div><div class="small" style="opacity:.9">Tag ${i + 1} von 12 · ${esc(d.label)}</div>
-      <div class="big">${esc(placeTitle(d))}</div></div><div class="temp">${esc(d.temp.ort)}<br>${d.temp.tag}° / ${d.temp.nacht}°</div></div>
+      <div class="big">${esc(placeTitle(d))}</div></div><div class="temp">${esc(d.temp.ort)}<br>${tempShort(d)}</div></div>
       <div class="sub">${esc(d.text)}</div></div>`;
   }
   parts.push(hero);
   const up = D.timeline.filter(e => evEnd(e) > n).sort((a, b) => evStart(a) - evStart(b)).slice(0, 4);
   if (up.length) parts.push(`<h2>Als Nächstes</h2><div class="card">${up.map((e, k) => evCard(e, k === 0, true)).join('')}</div>`);
+  if (i < 0) parts.push(wxCard(D.days[0], 'Wetter am Abreisetag') + wxCard(D.days[1], 'Wetter zur Ankunft in Delhi'));
+  else if (i < D.days.length) { parts.push(wxCard(D.days[i], 'Wetter heute')); const m = D.days[i + 1]; if (m) parts.push(`<p class="small muted" style="margin:6px 2px 0">Morgen, ${esc(m.label)} · ${esc(placeTitle(m))}: ${tempShort(m)}</p>`); }
   const hid = i < 0 ? 'oberoi' : (D.days[i] || {}).hotel;
   if (hid) parts.push(hotelCard(hid, i < 0 ? 'Erste Nacht' : 'Heute Nacht'));
   else if (i === 10) parts.push(`<h2>Heute Nacht</h2><div class="card"><h3>Kein Hotel – Nachtflug</h3><p class="p">LH 763 um 01:55 ab Delhi T3, Landung München 06:00.</p></div>`);
@@ -191,7 +278,7 @@ function vTage() {
   return `<h2>Reiseverlauf</h2><div class="card">${D.days.map(d => {
     const evs = eventsOn(d.date).length, st = D.stations[d.station];
     return `<button class="li day${d.i === i ? ' today' : ''}" data-day="${d.i}"><span><span class="t">${esc(d.label)} · ${esc(placeTitle(d))}</span><br><span class="s">${esc(d.text)}</span></span>
-      <span class="r">${d.temp.tag}°/${d.temp.nacht}°${evs ? `<br>${evs} Termin${evs > 1 ? 'e' : ''}` : ''}</span></button>`;
+      <span class="r">${tempShort(d)}${evs ? `<br>${evs} Termin${evs > 1 ? 'e' : ''}` : ''}</span></button>`;
   }).join('')}</div>`;
 }
 function vTag(k) {
@@ -199,7 +286,8 @@ function vTag(k) {
   return `<div class="acts" style="margin:12px 0 0"><button class="btn" data-back="1">‹ Alle Tage</button>
       ${k > 0 ? `<button class="btn" data-day="${k - 1}">‹ ${esc(D.days[k - 1].ddmm)}</button>` : ''}${k < 11 ? `<button class="btn" data-day="${k + 1}">${esc(D.days[k + 1].ddmm)} ›</button>` : ''}</div>
     <div class="card hero" style="margin-top:12px"><div class="row"><div><div class="small" style="opacity:.9">Tag ${k + 1} · ${esc(d.label)}</div><div class="big">${esc(placeTitle(d))}</div></div>
-      <div class="temp">${esc(d.temp.ort)}<br>${d.temp.tag}° / ${d.temp.nacht}°</div></div><div class="sub">${esc(d.text)}</div></div>
+      <div class="temp">${esc(d.temp.ort)}<br>${tempShort(d)}</div></div><div class="sub">${esc(d.text)}</div></div>
+    ${wxCard(d, 'Wetter')}
     ${evs.length ? `<h2>Termine</h2><div class="card">${evs.map(e => evCard(e, false, false)).join('')}</div>` : ''}
     ${d.hotel ? hotelCard(d.hotel, 'Übernachtung') : ''}
     ${st ? stationBlock(d.station, true) : ''}`;
@@ -222,8 +310,8 @@ function vInfo() {
       <details class="more"><summary>Hinweis</summary><p class="p">${esc(n.hinweis)}</p>${n.link2 ? `<a class="btn" href="${esc(n.link2)}" target="_blank" rel="noopener">↗ Zweiter Link</a>` : ''}</details></div>`).join('')}</div>
     <h2>Offene Punkte (${D.todos.length})</h2><div class="card">${D.todos.map(t => `<div class="li" style="display:block"><div class="t">${esc(t.title)}</div>
       <div class="s">${t.due ? 'fällig ' + ddmm(t.due + 'T') : ''}${t.owner ? ' · ' + esc(t.owner) : ''}</div>${t.note ? `<details class="more"><summary>Notiz</summary><p class="p">${esc(t.note)}</p></details>` : ''}</div>`).join('')}</div>
-    <h2>App</h2><div class="card"><p class="p">Daten vom ${esc(updatedLabel())} · App-Version ${esc(CFG.ver)}</p><p class="p muted small" id="cachestat"></p>
-      <p class="p muted small">Zeiten sind Ortszeit (Indien), wenn nicht „MEZ“ dabeisteht. Neue Reisedaten lädt die App bei jedem Öffnen mit Internet und alle 5 Minuten von selbst.</p>
+    <h2>App</h2><div class="card"><p class="p">Daten vom ${esc(updatedLabel())} · App-Version ${esc(CFG.ver)}</p><p class="p muted small" id="cachestat"></p><p class="p muted small">${WX ? esc(wxStand()) : 'Noch kein Wetterbericht gespeichert.'}</p>
+      <p class="p muted small">Zeiten sind Ortszeit (Indien), wenn nicht „MEZ“ dabeisteht. Neue Reisedaten lädt die App bei jedem Öffnen mit Internet und alle 5 Minuten von selbst, den Wetterbericht höchstens alle 30 Minuten; ohne Internet zeigt sie den zuletzt geladenen.</p>
       <div class="acts"><button class="btn" id="refresh">↻ Jetzt aktualisieren</button><button class="btn" id="forget">Zugangscode auf diesem Gerät vergessen</button></div></div>`;
 }
 
@@ -345,7 +433,7 @@ $('#lockform').addEventListener('submit', async e => {
 async function start() {
   await loadData();
   $('#lock').hidden = true; $('#app').hidden = false;
-  render(); cacheStatus(false); cacheDocs();
+  render(); cacheStatus(false); cacheDocs(); fetchWx(false);
   setInterval(() => { if (VIEW === 'jetzt' && $('#overlay').hidden) render(); }, 60000);
   setInterval(() => { if (document.visibilityState === 'visible') refreshData(false); }, 5 * 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshData(false); });
